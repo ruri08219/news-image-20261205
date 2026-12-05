@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""THE WORLD IN ONE DAY - Saturday 5 December 2026.
+"""One page of Saturday 5 December 2026, drawn as a newspaper front page.
 
-A one-page newspaper front page that sums up 5 December 2026 world news
-in a single 1024x1024 PNG. Standard library only, fully deterministic:
-two runs write byte-identical output.
+The program renders 36 date-checked stories into a single 1024x1024 PNG
+using only the Python standard library. Running it twice produces
+byte-identical output: no timestamps, no randomness, no network.
 
-Layout (one iterated template): masthead + gold strip, lead story with a
-drawn polling-station scene, two second stories, a world map with 12
-numbered pins + pin key, 8 mid stories with flat icons, THE DAY IN UTC
-timeline, ALSO ON 5 DECEMBER list, THE DAY IN NUMBERS strip, STORIES BY
-REGION bar, and a DATE CHECK footer with the stories left out as other
-days' news.
+Composition, top to bottom: masthead, gold summary strip, the lead story
+with a drawn polling-station scene, two second stories, a world map with
+twelve numbered pins and its key, eight mid stories with flat icons, the
+day's timeline in UTC, the numbered ALSO list, the day in numbers, the
+stories-by-region bar, and a date-check footer naming what was left out.
 """
 
 import math
@@ -18,140 +17,660 @@ import os
 import struct
 import zlib
 
-W = 1024
-H = 1024
+W, H = 1024, 1024
 
-PAPER = (247, 243, 232)
-INK = (20, 20, 20)
-SOFT = (107, 101, 88)
-RULE = (216, 210, 192)
-RED = (176, 30, 36)
-GOLD = (200, 162, 74)
-GOLD_BG = (232, 214, 160)
-NAVY = (30, 58, 95)
-TEAL = (42, 127, 127)
-GREEN = (46, 107, 52)
-SKY = (186, 214, 232)
-SEA = (148, 184, 208)
-LAND = (196, 205, 170)
-SAND = (226, 208, 170)
-WHITE = (255, 255, 255)
-BROWN = (120, 82, 40)
-ORANGE = (214, 116, 40)
-
-# ---------------------------------------------------------------- font
-# My own 5x7 pixel font. Each glyph is 7 rows of 5 cells; '#' is on.
-FONT = {
-    "A": ("..#..", ".#.#.", "#...#", "#####", "#...#", "#...#", "#...#"),
-    "B": ("####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."),
-    "C": (".####", "#....", "#....", "#....", "#....", "#....", ".####"),
-    "D": ("####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."),
-    "E": ("#####", "#....", "#....", "####.", "#....", "#....", "#####"),
-    "F": ("#####", "#....", "#....", "####.", "#....", "#....", "#...."),
-    "G": (".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."),
-    "H": ("#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"),
-    "I": (".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."),
-    "J": ("..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."),
-    "K": ("#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"),
-    "L": ("#....", "#....", "#....", "#....", "#....", "#....", "#####"),
-    "M": ("#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"),
-    "N": ("#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#", "#...#"),
-    "O": (".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
-    "P": ("####.", "#...#", "#...#", "####.", "#....", "#....", "#...."),
-    "Q": (".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"),
-    "R": ("####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"),
-    "S": (".####", "#....", "#....", ".###.", "....#", "....#", "####."),
-    "T": ("#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."),
-    "U": ("#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."),
-    "V": ("#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."),
-    "W": ("#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"),
-    "X": ("#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"),
-    "Y": ("#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."),
-    "Z": ("#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"),
-    "0": (".###.", "#..##", "#.#.#", "##..#", "#...#", "#...#", ".###."),
-    "1": ("..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."),
-    "2": (".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"),
-    "3": ("####.", "....#", "....#", ".###.", "....#", "....#", "####."),
-    "4": ("...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."),
-    "5": ("#####", "#....", "####.", "....#", "....#", "#...#", ".###."),
-    "6": (".###.", "#....", "####.", "#...#", "#...#", "#...#", ".###."),
-    "7": ("#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."),
-    "8": (".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."),
-    "9": (".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."),
-    " ": (".....", ".....", ".....", ".....", ".....", ".....", "....."),
-    ".": (".....", ".....", ".....", ".....", ".....", ".##..", ".##.."),
-    ",": (".....", ".....", ".....", ".....", ".##..", ".##..", ".#..."),
-    ":": (".....", ".##..", ".##..", ".....", ".##..", ".##..", "....."),
-    ";": (".....", ".##..", ".##..", ".....", ".##..", ".##..", ".#..."),
-    "!": ("..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#.."),
-    "?": (".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."),
-    "-": (".....", ".....", ".....", "#####", ".....", ".....", "....."),
-    "(": ("...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#."),
-    ")": (".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#..."),
-    "/": ("....#", "....#", "...#.", "..#..", ".#...", "#....", "#...."),
-    "%": ("#...#", "#..#.", "...#.", "..#..", ".#...", "#..#.", "#...#"),
-    "$": ("..#..", ".####", "#.#.#", ".###.", "..#.#", "####.", "..#.."),
-    "&": (".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"),
-    "+": (".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."),
-    "=": (".....", ".....", "#####", ".....", "#####", ".....", "....."),
-    "*": (".....", ".#.#.", "..#..", "#####", "..#..", ".#.#.", "....."),
-    "'": ("..#..", "..#..", ".#...", ".....", ".....", ".....", "....."),
-    '"': (".#.#.", ".#.#.", ".....", ".....", ".....", ".....", "....."),
-    "#": (".#.#.", ".#.#.", "#####", ".#.#.", "#####", ".#.#.", ".#.#."),
-    "[": (".###.", ".#...", ".#...", ".#...", ".#...", ".#...", ".###."),
-    "]": (".###.", "...#.", "...#.", "...#.", "...#.", "...#.", ".###."),
-    "_": (".....", ".....", ".....", ".....", ".....", ".....", "#####"),
-    "<": ("....#", "...#.", "..#..", ".#...", "..#..", "...#.", "....#"),
-    ">": ("#....", ".#...", "..#..", "...#.", "..#..", ".#...", "#...."),
-    "|": ("..#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."),
-    "@": (".###.", "#...#", "#.###", "#.#.#", "#.##.", "#....", ".###."),
+PAL = {
+    "paper": (247, 243, 232),
+    "ink": (20, 20, 20),
+    "soft": (107, 101, 88),
+    "rule": (216, 210, 192),
+    "red": (176, 30, 36),
+    "gold": (200, 162, 74),
+    "goldbg": (232, 214, 160),
+    "navy": (30, 58, 95),
+    "teal": (42, 127, 127),
+    "green": (46, 107, 52),
+    "sky": (186, 214, 232),
+    "sea": (148, 184, 208),
+    "land": (196, 205, 170),
+    "sand": (226, 208, 170),
+    "white": (255, 255, 255),
+    "brown": (120, 82, 40),
+    "orange": (214, 116, 40),
 }
 
-BLANK = (".....",) * 7
+# --------------------------------------------------------------- 5x7 font
+# One glyph per block: a header line with the character, then seven rows
+# of five cells ('#' on, '.' off). Parsed once into GLYPH below.
+FONT_SRC = """
+A
+..#..
+.#.#.
+#...#
+#####
+#...#
+#...#
+#...#
+
+B
+####.
+#...#
+#...#
+####.
+#...#
+#...#
+####.
+
+C
+.####
+#....
+#....
+#....
+#....
+#....
+.####
+
+D
+####.
+#...#
+#...#
+#...#
+#...#
+#...#
+####.
+
+E
+#####
+#....
+#....
+####.
+#....
+#....
+#####
+
+F
+#####
+#....
+#....
+####.
+#....
+#....
+#....
+
+G
+.####
+#....
+#....
+#.###
+#...#
+#...#
+.###.
+
+H
+#...#
+#...#
+#...#
+#####
+#...#
+#...#
+#...#
+
+I
+.###.
+..#..
+..#..
+..#..
+..#..
+..#..
+.###.
+
+J
+..###
+...#.
+...#.
+...#.
+...#.
+#..#.
+.##..
+
+K
+#...#
+#..#.
+#.#..
+##...
+#.#..
+#..#.
+#...#
+
+L
+#....
+#....
+#....
+#....
+#....
+#....
+#####
+
+M
+#...#
+##.##
+#.#.#
+#.#.#
+#...#
+#...#
+#...#
+
+N
+#...#
+##..#
+#.#.#
+#..##
+#...#
+#...#
+#...#
+
+O
+.###.
+#...#
+#...#
+#...#
+#...#
+#...#
+.###.
+
+P
+####.
+#...#
+#...#
+####.
+#....
+#....
+#....
+
+Q
+.###.
+#...#
+#...#
+#...#
+#.#.#
+#..#.
+.##.#
+
+R
+####.
+#...#
+#...#
+####.
+#.#..
+#..#.
+#...#
+
+S
+.####
+#....
+#....
+.###.
+....#
+....#
+####.
+
+T
+#####
+..#..
+..#..
+..#..
+..#..
+..#..
+..#..
+
+U
+#...#
+#...#
+#...#
+#...#
+#...#
+#...#
+.###.
+
+V
+#...#
+#...#
+#...#
+#...#
+#...#
+.#.#.
+..#..
+
+W
+#...#
+#...#
+#...#
+#.#.#
+#.#.#
+##.##
+#...#
+
+X
+#...#
+#...#
+.#.#.
+..#..
+.#.#.
+#...#
+#...#
+
+Y
+#...#
+#...#
+.#.#.
+..#..
+..#..
+..#..
+..#..
+
+Z
+#####
+....#
+...#.
+..#..
+.#...
+#....
+#####
+
+0
+.###.
+#..##
+#.#.#
+##..#
+#...#
+#...#
+.###.
+
+1
+..#..
+.##..
+..#..
+..#..
+..#..
+..#..
+.###.
+
+2
+.###.
+#...#
+....#
+...#.
+..#..
+.#...
+#####
+
+3
+####.
+....#
+....#
+.###.
+....#
+....#
+####.
+
+4
+...#.
+..##.
+.#.#.
+#..#.
+#####
+...#.
+...#.
+
+5
+#####
+#....
+####.
+....#
+....#
+#...#
+.###.
+
+6
+.###.
+#....
+####.
+#...#
+#...#
+#...#
+.###.
+
+7
+#####
+....#
+...#.
+..#..
+.#...
+.#...
+.#...
+
+8
+.###.
+#...#
+#...#
+.###.
+#...#
+#...#
+.###.
+
+9
+.###.
+#...#
+#...#
+.####
+....#
+....#
+.###.
+
+space
+.....
+.....
+.....
+.....
+.....
+.....
+.....
+
+.
+.....
+.....
+.....
+.....
+.....
+.##..
+.##..
+
+,
+.....
+.....
+.....
+.....
+.##..
+.##..
+.#...
+
+:
+.....
+.##..
+.##..
+.....
+.##..
+.##..
+.....
+
+;
+.....
+.##..
+.##..
+.....
+.##..
+.##..
+.#...
+
+!
+..#..
+..#..
+..#..
+..#..
+..#..
+.....
+..#..
+
+?
+.###.
+#...#
+....#
+...#.
+..#..
+.....
+..#..
+
+-
+.....
+.....
+.....
+#####
+.....
+.....
+.....
+
+(
+...#.
+..#..
+.#...
+.#...
+.#...
+..#..
+...#.
+
+)
+.#...
+..#..
+...#.
+...#.
+...#.
+..#..
+.#...
+
+/
+....#
+....#
+...#.
+..#..
+.#...
+#....
+#....
+
+%
+#...#
+#..#.
+...#.
+..#..
+.#...
+#..#.
+#...#
+
+$
+..#..
+.####
+#.#.#
+.###.
+..#.#
+####.
+..#..
+
+&
+.##..
+#..#.
+#.#..
+.#...
+#.#.#
+#..#.
+.##.#
+
++
+.....
+..#..
+..#..
+#####
+..#..
+..#..
+.....
+
+=
+.....
+.....
+#####
+.....
+#####
+.....
+.....
+
+*
+.....
+.#.#.
+..#..
+#####
+..#..
+.#.#.
+.....
+
+'
+..#..
+..#..
+.#...
+.....
+.....
+.....
+.....
+
+"
+.#.#.
+.#.#.
+.....
+.....
+.....
+.....
+.....
+
+#
+.#.#.
+.#.#.
+#####
+.#.#.
+#####
+.#.#.
+.#.#.
+
+[
+.###.
+.#...
+.#...
+.#...
+.#...
+.#...
+.###.
+
+]
+.###.
+...#.
+...#.
+...#.
+...#.
+...#.
+.###.
+
+_
+.....
+.....
+.....
+.....
+.....
+.....
+#####
+
+<
+....#
+...#.
+..#..
+.#...
+..#..
+...#.
+....#
+
+>
+#....
+.#...
+..#..
+...#.
+..#..
+.#...
+#....
+
+|
+..#..
+..#..
+..#..
+..#..
+..#..
+..#..
+..#..
+
+@
+.###.
+#...#
+#.###
+#.#.#
+#.##.
+#....
+.###.
+"""
 
 
-def glyph(ch):
-    # single-case font: lowercase renders as its capital (all-caps paper)
-    return FONT.get(ch.upper(), BLANK)
-
-
-def text_w(s, sc):
-    return len(s) * 6 * sc - sc
-
-
-def wrap(s, max_chars):
-    """Greedy word wrap; returns a list of lines, each <= max_chars."""
-    out = []
-    for chunk in s.split("\n"):
-        words = chunk.split(" ")
-        line = ""
-        for word in words:
-            if not line:
-                line = word
-            elif len(line) + 1 + len(word) <= max_chars:
-                line += " " + word
-            else:
-                out.append(line)
-                line = word
-        if line or not out:
-            out.append(line)
+def _parse_font(src):
+    out = {}
+    blocks = src.strip().split("\n\n")
+    for block in blocks:
+        rows = block.split("\n")
+        if len(rows) < 8:
+            continue
+        key = rows[0]
+        if key == "space":
+            key = " "
+        out[key] = tuple(rows[1:8])
     return out
 
-# ---------------------------------------------------------------- canvas
+
+GLYPH = _parse_font(FONT_SRC)
+EMPTY_GLYPH = (".....",) * 7
 
 
-class Page:
+def glyph_rows(ch):
+    return GLYPH.get(ch.upper(), EMPTY_GLYPH)
+
+
+def measure(text, scale):
+    return len(text) * 6 * scale - scale
+
+
+def wrap_text(text, width):
+    """Greedy word wrap into lines of at most `width` characters."""
+    lines = []
+    for para in text.split("\n"):
+        words = para.split(" ")
+        cur = ""
+        for word in words:
+            if cur == "":
+                cur = word
+            elif len(cur) + 1 + len(word) <= width:
+                cur = cur + " " + word
+            else:
+                lines.append(cur)
+                cur = word
+        if cur != "" or len(lines) == 0:
+            lines.append(cur)
+    return lines
+
+# ------------------------------------------------------------ canvas
+
+
+class Canvas:
     def __init__(self):
-        self.px = bytearray(PAPER * W * H)
+        self.buf = bytearray(PAL["paper"] * W * H)
 
-    def dot(self, x, y, c):
+    def put(self, x, y, rgb):
         if 0 <= x < W and 0 <= y < H:
-            i = (y * W + x) * 3
-            self.px[i] = c[0]
-            self.px[i + 1] = c[1]
-            self.px[i + 2] = c[2]
+            off = (y * W + x) * 3
+            self.buf[off] = rgb[0]
+            self.buf[off + 1] = rgb[1]
+            self.buf[off + 2] = rgb[2]
 
-    def fill(self, x, y, w, h, c):
+    def rect(self, x, y, w, h, rgb):
         x0 = max(0, x)
         y0 = max(0, y)
         x1 = min(W, x + w)
@@ -159,24 +678,24 @@ class Page:
         for yy in range(y0, y1):
             base = (yy * W + x0) * 3
             for xx in range(x0, x1):
-                i = base + (xx - x0) * 3
-                self.px[i] = c[0]
-                self.px[i + 1] = c[1]
-                self.px[i + 2] = c[2]
+                off = base + (xx - x0) * 3
+                self.buf[off] = rgb[0]
+                self.buf[off + 1] = rgb[1]
+                self.buf[off + 2] = rgb[2]
 
-    def hline(self, x, y, w, c):
-        self.fill(x, y, w, 1, c)
+    def hrule(self, x, y, w, rgb):
+        self.rect(x, y, w, 1, rgb)
 
-    def vline(self, x, y, h, c):
-        self.fill(x, y, 1, h, c)
+    def vrule(self, x, y, h, rgb):
+        self.rect(x, y, 1, h, rgb)
 
-    def frame(self, x, y, w, h, c, t=1):
-        self.fill(x, y, w, t, c)
-        self.fill(x, y + h - t, w, t, c)
-        self.fill(x, y, t, h, c)
-        self.fill(x + w - t, y, t, h, c)
+    def border(self, x, y, w, h, rgb, thick=1):
+        self.rect(x, y, w, thick, rgb)
+        self.rect(x, y + h - thick, w, thick, rgb)
+        self.rect(x, y, thick, h, rgb)
+        self.rect(x + w - thick, y, thick, h, rgb)
 
-    def line(self, x0, y0, x1, y1, c):
+    def seg(self, x0, y0, x1, y1, rgb):
         dx = abs(x1 - x0)
         dy = -abs(y1 - y0)
         sx = 1 if x0 < x1 else -1
@@ -184,7 +703,7 @@ class Page:
         err = dx + dy
         x, y = x0, y0
         while True:
-            self.dot(x, y, c)
+            self.put(x, y, rgb)
             if x == x1 and y == y1:
                 break
             e2 = 2 * err
@@ -195,240 +714,251 @@ class Page:
                 err += dx
                 y += sy
 
-    def disc(self, cx, cy, r, c):
+    def ball(self, cx, cy, r, rgb):
         for yy in range(cy - r, cy + r + 1):
             for xx in range(cx - r, cx + r + 1):
-                if (xx - cx) * (xx - cx) + (yy - cy) * (yy - cy) <= r * r:
-                    self.dot(xx, yy, c)
+                if (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r:
+                    self.put(xx, yy, rgb)
 
-    def ring(self, cx, cy, r, c, t=2):
-        for yy in range(cy - r - t, cy + r + t + 1):
-            for xx in range(cx - r - t, cx + r + t + 1):
-                d = (xx - cx) * (xx - cx) + (yy - cy) * (yy - cy)
-                if (r - t) * (r - t) <= d <= (r + t) * (r + t):
-                    self.dot(xx, yy, c)
+    def halo(self, cx, cy, r, rgb, thick=2):
+        for yy in range(cy - r - thick, cy + r + thick + 1):
+            for xx in range(cx - r - thick, cx + r + thick + 1):
+                d = (xx - cx) ** 2 + (yy - cy) ** 2
+                if (r - thick) ** 2 <= d <= (r + thick) ** 2:
+                    self.put(xx, yy, rgb)
 
-    def tri(self, x0, y0, x1, y1, x2, y2, c):
-        ys = sorted([y0, y1, y2])
-        for yy in range(ys[0], ys[2] + 1):
-            xs = []
-            for (ax, ay, bx, by) in ((x0, y0, x1, y1), (x1, y1, x2, y2),
-                                     (x2, y2, x0, y0)):
+    def poly(self, pts, rgb):
+        ys = [q[1] for q in pts]
+        for yy in range(min(ys), max(ys) + 1):
+            cuts = []
+            for i in range(len(pts)):
+                ax, ay = pts[i]
+                bx, by = pts[(i + 1) % len(pts)]
                 if ay == by:
                     continue
                 if min(ay, by) <= yy <= max(ay, by):
-                    xs.append(ax + (bx - ax) * (yy - ay) / (by - ay))
-            if len(xs) >= 2:
-                a = int(min(xs))
-                b = int(max(xs))
-                self.fill(a, yy, b - a + 1, 1, c)
+                    cuts.append(ax + (bx - ax) * (yy - ay) / (by - ay))
+            if len(cuts) >= 2:
+                lo = int(min(cuts))
+                hi = int(max(cuts))
+                self.rect(lo, yy, hi - lo + 1, 1, rgb)
 
-    def text(self, x, y, s, sc, c):
+    def draw_text(self, x, y, s, scale, rgb):
         cx = x
         for ch in s:
-            g = glyph(ch)
-            for row in range(7):
-                bits = g[row]
-                for col in range(5):
-                    if bits[col] == "#":
-                        self.fill(cx + col * sc, y + row * sc, sc, sc, c)
-            cx += 6 * sc
+            rows = glyph_rows(ch)
+            for r in range(7):
+                bits = rows[r]
+                for c in range(5):
+                    if bits[c] == "#":
+                        self.rect(cx + c * scale, y + r * scale,
+                                  scale, scale, rgb)
+            cx += 6 * scale
         return cx
 
-    def text_c(self, cx, y, s, sc, c):
-        self.text(cx - text_w(s, sc) // 2, y, s, sc, c)
+    def draw_text_c(self, cx, y, s, scale, rgb):
+        self.draw_text(cx - measure(s, scale) // 2, y, s, scale, rgb)
 
-    def text_r(self, rx, y, s, sc, c):
-        self.text(rx - text_w(s, sc), y, s, sc, c)
-
-
-def chunk(tag, data):
-    out = struct.pack(">I", len(data)) + tag + data
-    out += struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-    return out
+    def draw_text_r(self, rx, y, s, scale, rgb):
+        self.draw_text(rx - measure(s, scale), y, s, scale, rgb)
 
 
-def save_png(page, path):
+# -------------------------------------------------------------- PNG out
+
+
+def _png_chunk(tag, data):
+    blob = struct.pack(">I", len(data)) + tag + data
+    blob += struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    return blob
+
+
+def write_png(cv, path):
     raw = bytearray()
     for yy in range(H):
         raw.append(0)
-        raw += page.px[yy * W * 3:(yy + 1) * W * 3]
-    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
+        raw += cv.buf[yy * W * 3:(yy + 1) * W * 3]
+    header = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
     blob = b"\x89PNG\r\n\x1a\n"
-    blob += chunk(b"IHDR", ihdr)
-    blob += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-    blob += chunk(b"IEND", b"")
+    blob += _png_chunk(b"IHDR", header)
+    blob += _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+    blob += _png_chunk(b"IEND", b"")
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
         f.write(blob)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
 
-# ---------------------------------------------------------------- icons
-# Small flat drawings. The lead scene fills a 584x100 box; mid icons fit
-# in a 44x44 box at (x, y) unless noted.
+# -------------------------------------------------------------- pictures
+# Flat drawings. The lead scene fills a 584x88 box; the mid icons each
+# fit in a 44x44 box at (x, y).
 
 
-def icon_ballot(p, x, y, w, h):
-    # Polling station at dawn: sky, sun, station building with flag,
-    # metal drum with glass marbles, red ballot box, two voters queuing.
-    p.fill(x, y, w, h, SKY)
-    p.disc(x + w - 34, y + 18, 12, GOLD)
-    p.fill(x, y + h - 22, w, 22, SAND)
+def draw_ballot(cv, x, y, w, h):
+    # Polling station at dawn: sky, sun, station building with a flag,
+    # a metal drum topped with glass marbles, a red ballot box, and two
+    # voters queuing behind a rope.
+    cv.rect(x, y, w, h, PAL["sky"])
+    cv.ball(x + w - 34, y + 18, 12, PAL["gold"])
+    cv.rect(x, y + h - 22, w, 22, PAL["sand"])
     # station building
-    p.fill(x + 18, y + 34, 150, h - 56, WHITE)
-    p.frame(x + 18, y + 34, 150, h - 56, INK, 2)
-    p.tri(x + 10, y + 34, x + 93, y + 12, x + 176, y + 34, RED)
-    p.fill(x + 30, y + 52, 22, 18, NAVY)
-    p.fill(x + 56, y + 52, 22, 18, NAVY)
-    p.fill(x + 82, y + 52, 22, 18, NAVY)
-    p.fill(x + 108, y + 52, 22, 18, NAVY)
-    p.fill(x + 134, y + 52, 22, 18, NAVY)
-    p.fill(x + 88, y + 70, 12, 8, GOLD)
+    cv.rect(x + 18, y + 34, 150, h - 56, PAL["white"])
+    cv.border(x + 18, y + 34, 150, h - 56, PAL["ink"], 2)
+    cv.poly([(x + 10, y + 34), (x + 93, y + 12), (x + 176, y + 34)],
+            PAL["red"])
+    for wx in (30, 56, 82, 108, 134):
+        cv.rect(x + wx, y + 52, 22, 18, PAL["navy"])
+    cv.rect(x + 88, y + 70, 12, 8, PAL["gold"])
     # flag pole + flag
-    p.fill(x + 178, y + 14, 3, 30, INK)
-    p.fill(x + 181, y + 16, 26, 12, GREEN)
-    p.fill(x + 181, y + 28, 26, 4, WHITE)
-    p.fill(x + 181, y + 32, 26, 4, RED)
+    cv.rect(x + 178, y + 14, 3, 30, PAL["ink"])
+    cv.rect(x + 181, y + 16, 26, 12, PAL["green"])
+    cv.rect(x + 181, y + 28, 26, 4, PAL["white"])
+    cv.rect(x + 181, y + 32, 26, 4, PAL["red"])
     # metal drum with glass marbles on top
-    p.fill(x + 216, y + 46, 58, h - 68, NAVY)
-    p.fill(x + 216, y + 42, 58, 6, GOLD)
-    p.disc(x + 226, y + 40, 4, RED)
-    p.disc(x + 240, y + 37, 4, WHITE)
-    p.disc(x + 254, y + 40, 4, GREEN)
-    p.disc(x + 266, y + 38, 4, GOLD)
-    p.fill(x + 216, y + 52, 58, 2, (70, 100, 140))
-    p.fill(x + 216, y + 62, 58, 2, (70, 100, 140))
-    # red ballot box with slot and a paper ballot going in
-    p.fill(x + 296, y + 50, 72, h - 72, RED)
-    p.frame(x + 296, y + 50, 72, h - 72, INK, 2)
-    p.fill(x + 312, y + 47, 40, 4, INK)
-    p.fill(x + 324, y + 30, 16, 18, WHITE)
-    p.fill(x + 324, y + 30, 16, 3, INK)
-    p.text(x + 306, y + 58, "VOTE", 1, WHITE)
+    cv.rect(x + 216, y + 46, 58, h - 68, PAL["navy"])
+    cv.rect(x + 216, y + 42, 58, 6, PAL["gold"])
+    for mx, my, mc in ((226, 40, PAL["red"]), (240, 37, PAL["white"]),
+                       (254, 40, PAL["green"]), (266, 38, PAL["gold"])):
+        cv.ball(x + mx, y + my, 4, mc)
+    cv.rect(x + 216, y + 52, 58, 2, (70, 100, 140))
+    cv.rect(x + 216, y + 62, 58, 2, (70, 100, 140))
+    # red ballot box with a slot and a paper ballot going in
+    cv.rect(x + 296, y + 50, 72, h - 72, PAL["red"])
+    cv.border(x + 296, y + 50, 72, h - 72, PAL["ink"], 2)
+    cv.rect(x + 312, y + 47, 40, 4, PAL["ink"])
+    cv.rect(x + 324, y + 30, 16, 18, PAL["white"])
+    cv.rect(x + 324, y + 30, 16, 3, PAL["ink"])
+    cv.draw_text(x + 306, y + 58, "VOTE", 1, PAL["white"])
     # two voters queuing, simple figures
-    for vx, shirt in ((x + 400, TEAL), (x + 452, ORANGE)):
-        p.disc(vx + 8, y + 44, 7, (196, 150, 110))
-        p.fill(vx, y + 52, 16, 24, shirt)
-        p.fill(vx + 2, y + 76, 5, 4, INK)
-        p.fill(vx + 9, y + 76, 5, 4, INK)
+    for vx, shirt in ((x + 400, PAL["teal"]), (x + 452, PAL["orange"])):
+        cv.ball(vx + 8, y + 44, 7, (196, 150, 110))
+        cv.rect(vx, y + 52, 16, 24, shirt)
+        cv.rect(vx + 2, y + 76, 5, 4, PAL["ink"])
+        cv.rect(vx + 9, y + 76, 5, 4, PAL["ink"])
     # queue rope
-    p.fill(x + 392, y + 56, 84, 2, GOLD)
+    cv.rect(x + 392, y + 56, 84, 2, PAL["gold"])
 
 
-def icon_boat(p, x, y):
+def draw_boat(cv, x, y):
     # small boat on three waves
-    p.fill(x + 6, y + 14, 32, 10, BROWN)
-    p.tri(x + 6, y + 14, x + 38, y + 14, x + 36, y + 24, BROWN)
-    p.fill(x + 20, y + 2, 3, 12, INK)
-    p.tri(x + 23, y + 3, x + 34, y + 12, x + 23, y + 12, WHITE)
+    cv.rect(x + 6, y + 14, 32, 10, PAL["brown"])
+    cv.poly([(x + 6, y + 14), (x + 38, y + 14), (x + 36, y + 24)],
+            PAL["brown"])
+    cv.rect(x + 20, y + 2, 3, 12, PAL["ink"])
+    cv.poly([(x + 23, y + 3), (x + 34, y + 12), (x + 23, y + 12)],
+            PAL["white"])
     for k, yy in enumerate((y + 28, y + 34, y + 40)):
-        c = TEAL if k % 2 == 0 else NAVY
+        c = PAL["teal"] if k % 2 == 0 else PAL["navy"]
         for xx in range(x + 2, x + 42, 4):
-            p.fill(xx, yy + (2 if (xx // 4) % 2 else 0), 3, 3, c)
+            cv.rect(xx, yy + (2 if (xx // 4) % 2 else 0), 3, 3, c)
 
 
-def icon_gavel(p, x, y):
-    p.fill(x + 8, y + 6, 26, 9, BROWN)
-    p.fill(x + 6, y + 4, 30, 3, (90, 60, 28))
-    p.fill(x + 20, y + 15, 5, 20, BROWN)
-    p.fill(x + 10, y + 36, 26, 4, GOLD)
-    p.fill(x + 8, y + 40, 30, 2, GOLD)
+def draw_gavel(cv, x, y):
+    cv.rect(x + 8, y + 6, 26, 9, PAL["brown"])
+    cv.rect(x + 6, y + 4, 30, 3, (90, 60, 28))
+    cv.rect(x + 20, y + 15, 5, 20, PAL["brown"])
+    cv.rect(x + 10, y + 36, 26, 4, PAL["gold"])
+    cv.rect(x + 8, y + 40, 30, 2, PAL["gold"])
 
 
-def icon_plane(p, x, y):
-    p.fill(x + 4, y + 18, 36, 6, NAVY)
-    p.tri(x + 38, y + 18, x + 44, y + 21, x + 38, y + 24, NAVY)
-    p.tri(x + 18, y + 18, x + 26, y + 4, x + 30, y + 18, NAVY)
-    p.tri(x + 20, y + 24, x + 28, y + 38, x + 32, y + 24, NAVY)
-    p.tri(x + 4, y + 18, x + 10, y + 8, x + 12, y + 18, NAVY)
-    p.fill(x + 30, y + 20, 6, 2, WHITE)
+def draw_plane(cv, x, y):
+    cv.rect(x + 4, y + 18, 36, 6, PAL["navy"])
+    cv.poly([(x + 38, y + 18), (x + 44, y + 21), (x + 38, y + 24)],
+            PAL["navy"])
+    cv.poly([(x + 18, y + 18), (x + 26, y + 4), (x + 30, y + 18)],
+            PAL["navy"])
+    cv.poly([(x + 20, y + 24), (x + 28, y + 38), (x + 32, y + 24)],
+            PAL["navy"])
+    cv.poly([(x + 4, y + 18), (x + 10, y + 8), (x + 12, y + 18)],
+            PAL["navy"])
+    cv.rect(x + 30, y + 20, 6, 2, PAL["white"])
     # leaflets falling behind
-    p.fill(x + 2, y + 30, 5, 7, WHITE)
-    p.fill(x + 10, y + 36, 5, 7, WHITE)
+    cv.rect(x + 2, y + 30, 5, 7, PAL["white"])
+    cv.rect(x + 10, y + 36, 5, 7, PAL["white"])
 
 
-def icon_megaphone(p, x, y):
-    p.tri(x + 6, y + 16, x + 38, y + 4, x + 38, y + 28, RED)
-    p.fill(x + 2, y + 14, 8, 10, RED)
-    p.fill(x + 10, y + 24, 6, 12, INK)
-    p.fill(x + 38, y + 4, 4, 24, GOLD)
-    p.line(x + 24, y + 32, x + 30, y + 40, SOFT)
-    p.line(x + 30, y + 32, x + 36, y + 40, SOFT)
+def draw_megaphone(cv, x, y):
+    cv.poly([(x + 6, y + 16), (x + 38, y + 4), (x + 38, y + 28)],
+            PAL["red"])
+    cv.rect(x + 2, y + 14, 8, 10, PAL["red"])
+    cv.rect(x + 10, y + 24, 6, 12, PAL["ink"])
+    cv.rect(x + 38, y + 4, 4, 24, PAL["gold"])
+    cv.seg(x + 24, y + 32, x + 30, y + 40, PAL["soft"])
+    cv.seg(x + 30, y + 32, x + 36, y + 40, PAL["soft"])
 
 
-def icon_target(p, x, y):
-    p.disc(x + 22, y + 22, 19, WHITE)
-    p.ring(x + 22, y + 22, 19, RED, 2)
-    p.disc(x + 22, y + 22, 13, RED)
-    p.disc(x + 22, y + 22, 7, WHITE)
-    p.disc(x + 22, y + 22, 3, RED)
-    p.line(x + 34, y + 8, x + 22, y + 22, INK)
-    p.tri(x + 38, y + 4, x + 42, y + 10, x + 34, y + 10, INK)
+def draw_target(cv, x, y):
+    cv.ball(x + 22, y + 22, 19, PAL["white"])
+    cv.halo(x + 22, y + 22, 19, PAL["red"], 2)
+    cv.ball(x + 22, y + 22, 13, PAL["red"])
+    cv.ball(x + 22, y + 22, 7, PAL["white"])
+    cv.ball(x + 22, y + 22, 3, PAL["red"])
+    cv.seg(x + 34, y + 8, x + 22, y + 22, PAL["ink"])
+    cv.poly([(x + 38, y + 4), (x + 42, y + 10), (x + 34, y + 10)],
+            PAL["ink"])
 
 
-def icon_football(p, x, y):
-    p.disc(x + 22, y + 22, 19, WHITE)
-    p.ring(x + 22, y + 22, 19, INK, 2)
-    p.disc(x + 22, y + 22, 5, INK)
-    for (px, py) in ((x + 22, y + 4), (x + 8, y + 14), (x + 36, y + 14),
-                     (x + 10, y + 34), (x + 34, y + 34)):
-        p.disc(px, py, 3, INK)
-    p.line(x + 22, y + 9, x + 22, y + 17, INK)
-    p.line(x + 11, y + 16, x + 17, y + 20, INK)
-    p.line(x + 33, y + 16, x + 27, y + 20, INK)
-    p.line(x + 13, y + 31, x + 18, y + 25, INK)
-    p.line(x + 31, y + 31, x + 26, y + 25, INK)
+def draw_football(cv, x, y):
+    cv.ball(x + 22, y + 22, 19, PAL["white"])
+    cv.halo(x + 22, y + 22, 19, PAL["ink"], 2)
+    cv.ball(x + 22, y + 22, 5, PAL["ink"])
+    for px, py in ((x + 22, y + 4), (x + 8, y + 14), (x + 36, y + 14),
+                   (x + 10, y + 34), (x + 34, y + 34)):
+        cv.ball(px, py, 3, PAL["ink"])
+    cv.seg(x + 22, y + 9, x + 22, y + 17, PAL["ink"])
+    cv.seg(x + 11, y + 16, x + 17, y + 20, PAL["ink"])
+    cv.seg(x + 33, y + 16, x + 27, y + 20, PAL["ink"])
+    cv.seg(x + 13, y + 31, x + 18, y + 25, PAL["ink"])
+    cv.seg(x + 31, y + 31, x + 26, y + 25, PAL["ink"])
 
 
-def icon_chess(p, x, y):
-    # 4x4 board + a pawn
+def draw_chess(cv, x, y):
+    # 4x4 board + a red pawn
     for r in range(4):
         for c in range(4):
-            col = WHITE if (r + c) % 2 == 0 else INK
-            p.fill(x + 2 + c * 10, y + 2 + r * 10, 10, 10, col)
-    p.frame(x + 2, y + 2, 40, 40, INK, 1)
-    p.disc(x + 33, y + 13, 5, RED)
-    p.fill(x + 28, y + 18, 10, 6, RED)
-    p.fill(x + 26, y + 24, 14, 4, RED)
+            shade = PAL["white"] if (r + c) % 2 == 0 else PAL["ink"]
+            cv.rect(x + 2 + c * 10, y + 2 + r * 10, 10, 10, shade)
+    cv.border(x + 2, y + 2, 40, 40, PAL["ink"], 1)
+    cv.ball(x + 33, y + 13, 5, PAL["red"])
+    cv.rect(x + 28, y + 18, 10, 6, PAL["red"])
+    cv.rect(x + 26, y + 24, 14, 4, PAL["red"])
 
 
-def icon_sun(p, x, y):
-    p.disc(x + 22, y + 20, 12, GOLD)
+def draw_sun(cv, x, y):
+    cv.ball(x + 22, y + 20, 12, PAL["gold"])
     for k in range(8):
-        ang = k * 3.14159 / 4
+        ang = k * math.pi / 4
         dx = math.cos(ang)
         dy = math.sin(ang)
-        p.line(int(x + 22 + dx * 15), int(y + 20 + dy * 15),
-               int(x + 22 + dx * 21), int(y + 20 + dy * 21), GOLD)
+        cv.seg(int(x + 22 + dx * 15), int(y + 20 + dy * 15),
+               int(x + 22 + dx * 21), int(y + 20 + dy * 21), PAL["gold"])
     # thermometer
-    p.fill(x + 6, y + 30, 6, 12, WHITE)
-    p.frame(x + 6, y + 30, 6, 12, INK, 1)
-    p.disc(x + 9, y + 42, 4, RED)
-    p.fill(x + 8, y + 34, 2, 8, RED)
+    cv.rect(x + 6, y + 30, 6, 12, PAL["white"])
+    cv.border(x + 6, y + 30, 6, 12, PAL["ink"], 1)
+    cv.ball(x + 9, y + 42, 4, PAL["red"])
+    cv.rect(x + 8, y + 34, 2, 8, PAL["red"])
 
 
 ICONS = {
-    "boat": icon_boat,
-    "gavel": icon_gavel,
-    "plane": icon_plane,
-    "megaphone": icon_megaphone,
-    "target": icon_target,
-    "football": icon_football,
-    "chess": icon_chess,
-    "sun": icon_sun,
+    "boat": draw_boat,
+    "gavel": draw_gavel,
+    "plane": draw_plane,
+    "megaphone": draw_megaphone,
+    "target": draw_target,
+    "football": draw_football,
+    "chess": draw_chess,
+    "sun": draw_sun,
 }
 
-# ---------------------------------------------------------------- data
+# ------------------------------------------------------------------ data
 
 LEAD = {
     "num": 1, "region": "AFRICA", "kicker": "LEAD - GAMBIA",
     "head": "GAMBIA VOTES: BARROW SEEKS THIRD TERM",
-    "deck": "Polls open 08:00 GMT today in The Gambia's presidential election, "
-            "the first since the 2016 vote that ended Yahya Jammeh's 22-year "
-            "rule. Barrow seeks a third term against six challengers. Voters "
-            "drop glass marbles into drums at 1,773 stations; no runoff, "
-            "results in 48 hours.",
+    "deck": "Polls open 08:00 GMT today in The Gambia's presidential "
+            "election, the first since the 2016 vote that ended Yahya "
+            "Jammeh's 22-year rule. Barrow seeks a third term against six "
+            "challengers. Voters drop glass marbles into drums at 1,773 "
+            "stations; no runoff, results in 48 hours.",
     "src": "The Point / Al Jazeera",
 }
 
@@ -436,16 +966,16 @@ SECOND = [
     {
         "num": 2, "region": "AMERICAS", "kicker": "FIRST IN 65 YEARS",
         "head": "FORT HOOD FIRING SQUAD: HASAN EXECUTION TO PROCEED TODAY",
-        "deck": "US Army carries out its first execution in 65 years: ex-Major "
-                "Nidal Hasan dies by firing squad 1pm CST for the 2009 "
-                "shooting, after the Supreme Court denied his appeal.",
+        "deck": "US Army carries out its first execution in 65 years: "
+                "ex-Major Nidal Hasan dies by firing squad 1pm CST for the "
+                "2009 shooting, after the Supreme Court denied his appeal.",
         "src": "Al Jazeera",
     },
     {
         "num": 3, "region": "MIDDLE EAST", "kicker": "WINTER IN THE CAMPS",
         "head": "NEWBORN DIES OF COLD IN GAZA TENT",
-        "deck": "A newborn dies of cold in a tent as winter rain floods Gaza "
-                "displacement camps and swamps hospital wards, as the "
+        "deck": "A newborn dies of cold in a tent as winter rain floods "
+                "Gaza displacement camps and swamps hospital wards, as the "
                 "US-backed stabilisation force prepares to deploy.",
         "src": "Al Jazeera",
     },
@@ -454,12 +984,13 @@ SECOND = [
 MID = [
     {"num": 4, "region": "TUNISIA", "kicker": "MEDITERRANEAN",
      "head": "23 MIGRANTS DROWN OFF TUNISIA",
-     "deck": "Boat sinks in the Mediterranean; 23 dead, four of them children.",
+     "deck": "Boat sinks in the Mediterranean; 23 dead, four of them "
+             "children.",
      "src": "Al Jazeera", "icon": "boat"},
     {"num": 5, "region": "USA", "kicker": "CLASSIFIED FILES",
      "head": "BOLTON GETS SIX MONTHS",
-     "deck": "Trump's ex-adviser gets six months after pleading guilty in June "
-             "to mishandling classified information.",
+     "deck": "Trump's ex-adviser gets six months after pleading guilty in "
+             "June to mishandling classified information.",
      "src": "Al Jazeera", "icon": "gavel"},
     {"num": 6, "region": "CUBA", "kicker": "LEAFLET DROP",
      "head": "MYSTERY PLANES DROP LEAFLETS OVER HAVANA",
@@ -483,13 +1014,13 @@ MID = [
      "src": "TNT Sports", "icon": "football"},
     {"num": 10, "region": "CHESS", "kicker": "WORLD CHAMPIONSHIP",
      "head": "GUKESH SURVIVES: GAME 9 DRAWN",
-     "deck": "Gukesh goes all-out with black in a wild ninth game; Sindarov "
-             "misses a win in time trouble, drawn in 41 moves.",
+     "deck": "Gukesh goes all-out with black in a wild ninth game; "
+             "Sindarov misses a win in time trouble, drawn in 41 moves.",
      "src": "The Hindu", "icon": "chess"},
     {"num": 11, "region": "AUSTRALIA", "kicker": "FIRST SUMMER WEEKEND",
      "head": "HEAT PAST 40C SWEEPS AUSTRALIA'S EAST",
-     "deck": "Millions swelter as an extreme heatwave pushes past 40C across "
-             "several states on the first weekend of summer.",
+     "deck": "Millions swelter as an extreme heatwave pushes past 40C "
+             "across several states on the first weekend of summer.",
      "src": "The West Australian", "icon": "sun"},
 ]
 
@@ -502,23 +1033,30 @@ ALSO = [
     (17, "Hamilton urges urgent Gaza flood relief", "Al Jazeera"),
     (18, "WBBL final: Sixers vs Scorchers, Nth Sydney", "Aust. Ent. News"),
     (19, "Virgin Australia cabin crew work bans begin today", "ABC News"),
-    (20, "Powerball jackpot hits $150m for tonight's draw", "The West Australian"),
-    (21, "ASIO warns of copycat attacks near Bondi anniv.", "The West Australian"),
-    (22, "The Economist 5 Dec: 'When China Makes Everything'", "The Economist"),
+    (20, "Powerball jackpot hits $150m for tonight's draw",
+     "The West Australian"),
+    (21, "ASIO warns of copycat attacks near Bondi anniv.",
+     "The West Australian"),
+    (22, "The Economist 5 Dec: 'When China Makes Everything'",
+     "The Economist"),
     (23, "Andhra and Baroda reach SMAT cricket final", "Cricbuzz"),
     (24, "Gagan Narang takes charge as IOA president today", "PTI"),
     (25, "UAE hosts Greece PM Mitsotakis in Abu Dhabi", "Reuters diary"),
-    (26, "Belgium's King Philippe in Lebanon, visit ends today", "Reuters diary"),
+    (26, "Belgium's King Philippe in Lebanon, visit ends today",
+     "Reuters diary"),
     (27, "Vanuatu PM Napat's Vietnam visit ends today", "Reuters diary"),
     (28, "Mosquitoes swarm Khartoum as war fuels disease", "Al Jazeera"),
     (29, "Pakistan's deaf squash star Sana Bahadar", "Al Jazeera"),
     (30, "Kushner sues author over $2bn Gulf access book", "Al Jazeera"),
     (31, "US judge says Kennedy Center can close", "Al Jazeera"),
-    (32, "What is Sarov, centre of Russia's nuclear programme?", "Al Jazeera"),
+    (32, "What is Sarov, centre of Russia's nuclear programme?",
+     "Al Jazeera"),
     (33, "Allies vow clampdown on Russia 'shadow fleet'", "Al Jazeera"),
-    (34, "Russia lost 68,000 soldiers in November for 20 sq km", "Al Jazeera"),
+    (34, "Russia lost 68,000 soldiers in November for 20 sq km",
+     "Al Jazeera"),
     (35, "Thousands rally in Iraq as al-Sadr calls prayers", "Al Jazeera"),
-    (36, "Activists open spoof Ray-Ban store, demand Meta ban", "Al Jazeera"),
+    (36, "Activists open spoof Ray-Ban store, demand Meta ban",
+     "Al Jazeera"),
 ]
 
 NUMBERS = [
@@ -535,8 +1073,9 @@ NUMBERS = [
 ]
 
 REGIONS = [
-    ("ASIA", 10, NAVY), ("AMERICAS", 8, TEAL), ("MID EAST", 7, GOLD),
-    ("EUROPE", 6, RED), ("AFRICA", 3, GREEN), ("WORLD", 2, SOFT),
+    ("ASIA", 10, "navy"), ("AMERICAS", 8, "teal"),
+    ("MID EAST", 7, "gold"), ("EUROPE", 6, "red"),
+    ("AFRICA", 3, "green"), ("WORLD", 2, "soft"),
 ]
 
 # name, lon, lat, pin number, nudge (dx, dy) to dodge a neighbour
@@ -558,15 +1097,18 @@ PINS = [
 MAP_X, MAP_Y, MAP_W, MAP_H = 16, 302, 632, 122
 
 
-def lonlat(lon, lat):
-    x = MAP_X + int((lon + 180.0) / 360.0 * MAP_W)
-    y = MAP_Y + int((75.0 - lat) / 130.0 * MAP_H)
-    return x, y
+def lonlat_to_xy(lon, lat):
+    px = MAP_X + int((lon + 180.0) / 360.0 * MAP_W)
+    py = MAP_Y + int((75.0 - lat) / 130.0 * MAP_H)
+    return px, py
 
 
-def draw_map(p):
-    p.fill(MAP_X, MAP_Y, MAP_W, MAP_H, SEA)
-    p.frame(MAP_X, MAP_Y, MAP_W, MAP_H, INK, 2)
+# -------------------------------------------------------------- map
+
+
+def render_map(cv):
+    cv.rect(MAP_X, MAP_Y, MAP_W, MAP_H, PAL["sea"])
+    cv.border(MAP_X, MAP_Y, MAP_W, MAP_H, PAL["ink"], 2)
     # coarse continents, my own simplified polygons (map-local coords)
     continents = [
         [(60, 330), (110, 315), (170, 312), (210, 318), (225, 335),
@@ -582,231 +1124,223 @@ def draw_map(p):
          (540, 355), (480, 352), (430, 345), (405, 332)],
         [(555, 390), (595, 385), (605, 398), (580, 408), (560, 400)],
     ]
-    for poly in continents:
-        xs = [q[0] for q in poly]
-        ys = [q[1] for q in poly]
-        for yy in range(min(ys), max(ys) + 1):
-            cuts = []
-            for i in range(len(poly)):
-                ax, ay = poly[i]
-                bx, by = poly[(i + 1) % len(poly)]
-                if ay == by:
-                    continue
-                if min(ay, by) <= yy <= max(ay, by):
-                    cuts.append(ax + (bx - ax) * (yy - ay) / (by - ay))
-            if len(cuts) >= 2:
-                p.fill(int(min(cuts)), yy,
-                       int(max(cuts)) - int(min(cuts)) + 1, 1, LAND)
+    for shape in continents:
+        cv.poly(shape, PAL["land"])
     # graticule
     for gx in range(MAP_X + 105, MAP_X + MAP_W, 105):
         for yy in range(MAP_Y + 4, MAP_Y + MAP_H - 4, 8):
-            p.dot(gx, yy, (170, 200, 220))
+            cv.put(gx, yy, (170, 200, 220))
     for gy in range(MAP_Y + 24, MAP_Y + MAP_H, 24):
         for xx in range(MAP_X + 4, MAP_X + MAP_W - 4, 8):
-            p.dot(xx, gy, (170, 200, 220))
-    p.text(MAP_X + 6, MAP_Y + 5, "THE WORLD AT A GLANCE", 1, NAVY)
-    for name, lon, lat, num, (dx, dy) in PINS:
-        tx, ty = lonlat(lon, lat)
+            cv.put(xx, gy, (170, 200, 220))
+    cv.draw_text(MAP_X + 6, MAP_Y + 5, "THE WORLD AT A GLANCE", 1,
+                 PAL["navy"])
+    for _name, lon, lat, num, (dx, dy) in PINS:
+        tx, ty = lonlat_to_xy(lon, lat)
         px, py = tx + dx, ty + dy
         if dx or dy:
-            p.dot(tx, ty, RED)
-            p.line(tx, ty, px, py, RED)
-        p.disc(px, py, 8, RED)
-        p.ring(px, py, 8, WHITE, 1)
-        num_s = str(num)
-        p.text(px - text_w(num_s, 1) // 2, py - 3, num_s, 1, WHITE)
+            cv.put(tx, ty, PAL["red"])
+            cv.seg(tx, ty, px, py, PAL["red"])
+        cv.ball(px, py, 8, PAL["red"])
+        cv.halo(px, py, 8, PAL["white"], 1)
+        label = str(num)
+        cv.draw_text(px - measure(label, 1) // 2, py - 3, label, 1,
+                     PAL["white"])
 
 
-def draw_pin_key(p, x, y, w):
-    p.text(x, y, "PIN KEY", 1, RED)
+def render_pin_key(cv, x, y, w):
+    cv.draw_text(x, y, "PIN KEY", 1, PAL["red"])
     col_w = w // 2
-    for i, (name, lon, lat, num, off) in enumerate(PINS):
+    for i, (name, _lon, _lat, num, _off) in enumerate(PINS):
         cx = x + (i // 6) * col_w
         cy = y + 14 + (i % 6) * 17
-        p.disc(cx + 7, cy + 3, 7, RED)
-        p.text(cx + 4, cy, str(num), 1, WHITE)
-        p.text(cx + 18, cy, name, 1, INK)
+        cv.ball(cx + 7, cy + 3, 7, PAL["red"])
+        cv.draw_text(cx + 4, cy, str(num), 1, PAL["white"])
+        cv.draw_text(cx + 18, cy, name, 1, PAL["ink"])
 
 
-def draw_lead(p):
+# ------------------------------------------------------------ sections
+
+
+def kicker(cv, x, y, num, region, tag):
+    cv.draw_text(x, y, "%d  %s  |  %s" % (num, region, tag), 1, PAL["red"])
+
+
+def render_lead(cv):
     x, y, w = 16, 100, 584
-    p.text(x, y, "1  AFRICA  |  LEAD - GAMBIA", 1, RED)
-    p.text_r(x + w, y, LEAD["src"], 1, SOFT)
-    head_lines = wrap(LEAD["head"], 32)
+    kicker(cv, x, y, 1, "AFRICA", "LEAD - GAMBIA")
+    cv.draw_text_r(x + w, y, LEAD["src"], 1, PAL["soft"])
+    head_lines = wrap_text(LEAD["head"], 32)
     yy = y + 12
     for ln in head_lines:
-        p.text(x, yy, ln, 3, INK)
+        cv.draw_text(x, yy, ln, 3, PAL["ink"])
         yy += 18
-    deck_lines = wrap(LEAD["deck"], 92)
+    deck_lines = wrap_text(LEAD["deck"], 92)
     yy += 6
     for ln in deck_lines:
-        p.text(x, yy, ln, 1, INK)
+        cv.draw_text(x, yy, ln, 1, PAL["ink"])
         yy += 9
-    icon_ballot(p, x, yy + 6, w, 88)
-    p.text(x, yy + 98, "Voters drop glass marbles into metal drums at "
-                       "1,773 polling stations.", 1, SOFT)
+    draw_ballot(cv, x, yy + 6, w, 88)
+    cv.draw_text(x, yy + 98, "Voters drop glass marbles into metal drums "
+                             "at 1,773 polling stations.", 1, PAL["soft"])
 
 
-def draw_second(p, st, x, y, w, h):
-    p.frame(x, y, w, h, RULE, 1)
-    p.fill(x, y, w, 3, GOLD)
-    p.text(x + 10, y + 10, "%d  %s  |  %s" % (st["num"], st["region"],
-                                              st["kicker"]), 1, RED)
-    head_lines = wrap(st["head"], 30)
+def render_second(cv, st, x, y, w, h):
+    cv.border(x, y, w, h, PAL["rule"], 1)
+    cv.rect(x, y, w, 3, PAL["gold"])
+    kicker(cv, x + 10, y + 10, st["num"], st["region"], st["kicker"])
+    head_lines = wrap_text(st["head"], 30)
     yy = y + 24
     for ln in head_lines:
-        p.text(x + 10, yy, ln, 2, INK)
+        cv.draw_text(x + 10, yy, ln, 2, PAL["ink"])
         yy += 16
-    deck_lines = wrap(st["deck"], 60)
-    for ln in deck_lines:
-        p.text(x + 10, yy, ln, 1, INK)
+    for ln in wrap_text(st["deck"], 60):
+        cv.draw_text(x + 10, yy, ln, 1, PAL["ink"])
         yy += 9
-    p.text_r(x + w - 10, y + h - 12, st["src"], 1, SOFT)
+    cv.draw_text_r(x + w - 10, y + h - 12, st["src"], 1, PAL["soft"])
 
 
-def draw_mid(p, st, x, y, w, h):
-    p.frame(x, y, w, h, RULE, 1)
-    p.text(x + 8, y + 6, "%d  %s  |  %s" % (st["num"], st["region"],
-                                            st["kicker"]), 1, RED)
-    head_lines = wrap(st["head"], 29)
+def render_mid(cv, st, x, y, w, h):
+    cv.border(x, y, w, h, PAL["rule"], 1)
+    kicker(cv, x + 8, y + 6, st["num"], st["region"], st["kicker"])
+    head_lines = wrap_text(st["head"], 29)
     hy = y + 16
     for ln in head_lines:
-        p.text(x + 56, hy, ln, 1, INK)
+        cv.draw_text(x + 56, hy, ln, 1, PAL["ink"])
         hy += 9
     body_y = y + 16 + 9 * len(head_lines) + 5
-    ICONS[st["icon"]](p, x + 8, body_y)
-    deck_lines = wrap(st["deck"], 29)
+    ICONS[st["icon"]](cv, x + 8, body_y)
     yy = body_y
-    for ln in deck_lines[:4]:
-        p.text(x + 56, yy, ln, 1, INK)
+    for ln in wrap_text(st["deck"], 29)[:4]:
+        cv.draw_text(x + 56, yy, ln, 1, PAL["ink"])
         yy += 9
-    p.text_r(x + w - 8, y + h - 12, st["src"], 1, SOFT)
-
-# ---------------------------------------------------------------- sections
+    cv.draw_text_r(x + w - 8, y + h - 12, st["src"], 1, PAL["soft"])
 
 
-def draw_utc(p):
+def render_utc(cv):
     y, h = 640, 30
-    p.fill(16, y, 992, h, GOLD_BG)
-    p.frame(16, y, 992, h, GOLD, 1)
-    p.text(26, y + 4, "THE DAY IN UTC:  08:00 POLLS OPEN IN THE GAMBIA  |  "
-                      "08:20 WBBL FINAL BEGINS (19:20 AEDT)  |  12:30 "
-                      "CHELSEA VS LIVERPOOL KICK OFF", 1, INK)
-    p.text(26, y + 16, "17:00 POLLS CLOSE IN THE GAMBIA  |  19:00 HASAN "
-                        "EXECUTION SCHEDULED, FORT HOOD", 1, INK)
+    cv.rect(16, y, 992, h, PAL["goldbg"])
+    cv.border(16, y, 992, h, PAL["gold"], 1)
+    cv.draw_text(26, y + 4, "THE DAY IN UTC:  08:00 POLLS OPEN IN THE "
+                            "GAMBIA  |  08:20 WBBL FINAL BEGINS (19:20 "
+                            "AEDT)  |  12:30 CHELSEA VS LIVERPOOL KICK OFF",
+                 1, PAL["ink"])
+    cv.draw_text(26, y + 16, "17:00 POLLS CLOSE IN THE GAMBIA  |  19:00 "
+                             "HASAN EXECUTION SCHEDULED, FORT HOOD",
+                 1, PAL["ink"])
 
 
-def draw_also(p):
-    p.text(16, 676, "ALSO ON 5 DECEMBER", 2, INK)
-    p.hline(16, 692, 992, INK)
+def render_also(cv):
+    cv.draw_text(16, 676, "ALSO ON 5 DECEMBER", 2, PAL["ink"])
+    cv.hrule(16, 692, 992, PAL["ink"])
     cols = [ALSO[0:9], ALSO[9:17], ALSO[17:25]]
     for ci, col in enumerate(cols):
         cx = 16 + ci * 336
         for ri, (num, head, src) in enumerate(col):
             cy = 698 + ri * 20
-            p.text(cx, cy, "%d %s" % (num, head), 1, INK)
-            p.text(cx + 18, cy + 9, src, 1, SOFT)
+            cv.draw_text(cx, cy, "%d %s" % (num, head), 1, PAL["ink"])
+            cv.draw_text(cx + 18, cy + 9, src, 1, PAL["soft"])
 
 
-def draw_numbers(p):
+def render_numbers(cv):
     y, h = 880, 48
-    p.frame(16, y, 992, h, INK, 2)
-    p.fill(16, y, 992, 2, GOLD)
+    cv.border(16, y, 992, h, PAL["ink"], 2)
+    cv.rect(16, y, 992, 2, PAL["gold"])
     for i, (big, label) in enumerate(NUMBERS):
         cx = 16 + i * 99
         if i:
-            p.vline(cx, y + 4, h - 8, RULE)
-        p.text_c(cx + 49, y + 7, big, 2, RED)
-        lines = wrap(label, 15)
-        for li, ln in enumerate(lines[:2]):
-            p.text_c(cx + 49, y + 25 + li * 9, ln, 1, INK)
+            cv.vrule(cx, y + 4, h - 8, PAL["rule"])
+        cv.draw_text_c(cx + 49, y + 7, big, 2, PAL["red"])
+        for li, ln in enumerate(wrap_text(label, 15)[:2]):
+            cv.draw_text_c(cx + 49, y + 25 + li * 9, ln, 1, PAL["ink"])
 
 
-def draw_regions(p):
+def render_regions(cv):
     y = 934
-    p.text(16, y + 6, "STORIES BY REGION", 1, INK)
+    cv.draw_text(16, y + 6, "STORIES BY REGION", 1, PAL["ink"])
     bx, bw, bh = 140, 868, 18
-    total = sum(n for _, n, _ in REGIONS)
+    total = sum(n for _name, n, _c in REGIONS)
     x = bx
-    small = []
-    for name, n, col in REGIONS:
+    overflow = []
+    for name, n, colour in REGIONS:
         wseg = int(round(bw * n / total))
-        p.fill(x, y, wseg, bh, col)
+        cv.rect(x, y, wseg, bh, PAL[colour])
         tag = "%s %d" % (name, n)
-        if text_w(tag, 1) <= wseg - 6:
-            p.text_c(x + wseg // 2, y + 6, tag, 1, WHITE)
+        if measure(tag, 1) <= wseg - 6:
+            cv.draw_text_c(x + wseg // 2, y + 6, tag, 1, PAL["white"])
         else:
-            small.append((x, wseg, tag, col))
+            overflow.append((x, wseg, tag, colour))
         x += wseg
-    p.frame(bx, y, bw, bh, INK, 1)
-    for sx, sw, tag, col in small:
-        p.text_c(sx + sw // 2, y + bh + 4, tag, 1, col)
+    cv.border(bx, y, bw, bh, PAL["ink"], 1)
+    for sx, sw, tag, colour in overflow:
+        cv.draw_text_c(sx + sw // 2, y + bh + 4, tag, 1, PAL[colour])
 
 
-def draw_footer(p):
+def render_footer(cv):
     y = 958
-    p.hline(16, y, 992, INK)
-    lines = [
-        (y + 4, "DATE CHECK: Every story on this page happened, or was first "
-                "reported, on Saturday 5 December 2026.", INK),
-        (y + 12, "HOW SURE: CONFIRMED = 2+ MAJOR OUTLETS  |  OFFICIAL = ON "
-                 "THE RECORD  |  REPORTED = 1 OUTLET", INK),
-        (y + 20, "Sources: Al Jazeera, Reuters, TNT Sports, The Hindu, The "
-                 "West Australian, ABC News, Cricbuzz, PTI, The Economist.",
-         SOFT),
-    ]
-    for ly, txt, col in lines:
-        p.text(16, ly, txt, 1, col)
-    left_out = ("LEFT OUT AS OTHER DAYS' NEWS: Bitcoin below $50,000 - 4 Dec; "
-                "RBI hikes repo rate to 6% - 4 Dec; Cheetah cubs born at Kuno "
-                "- 4 Dec; Fire at Russia's Sarov nuclear centre - 4 Dec; "
-                "German embassy damaged in Kyiv - 2 Dec; Grenade attack "
-                "wounds Lebanese soldiers - 3 Dec; Papua unrest toll 62 - "
-                "4 Dec; Kim returns home from China - 4 Dec; UN Horn famine "
-                "appeal $2.8bn - 2 Dec; Democrats 260 House seats - 3 Dec; "
-                "US lost 6,000 jobs in Nov - 4 Dec; NBA wins, Thompson passes "
-                "Allen - 3 Dec; Hezbollah 'Friday of Rage' - 4 Dec; Germany "
-                "summons Russian ambassador - 4 Dec; Narang elected IOA "
-                "president - 3 Dec (declaration 5 Dec); MEP Rima Hassan "
-                "guilty - 4 Dec; Huang to testify 10 Dec - announced 4 Dec.")
-    lo_lines = wrap(left_out, 165)
-    for i, ln in enumerate(lo_lines):
-        p.text(16, y + 28 + i * 8, ln, 1, SOFT)
+    cv.hrule(16, y, 992, PAL["ink"])
+    cv.draw_text(16, y + 4, "DATE CHECK: Every story on this page "
+                            "happened, or was first reported, on Saturday "
+                            "5 December 2026.", 1, PAL["ink"])
+    cv.draw_text(16, y + 12, "HOW SURE: CONFIRMED = 2+ MAJOR OUTLETS  |  "
+                             "OFFICIAL = ON THE RECORD  |  REPORTED = 1 "
+                             "OUTLET", 1, PAL["ink"])
+    cv.draw_text(16, y + 20, "Sources: Al Jazeera, Reuters, TNT Sports, "
+                             "The Hindu, The West Australian, ABC News, "
+                             "Cricbuzz, PTI, The Economist.", 1, PAL["soft"])
+    left_out = ("LEFT OUT AS OTHER DAYS' NEWS: Bitcoin below $50,000 - "
+                "4 Dec; RBI hikes repo rate to 6% - 4 Dec; Cheetah cubs "
+                "born at Kuno - 4 Dec; Fire at Russia's Sarov nuclear "
+                "centre - 4 Dec; German embassy damaged in Kyiv - 2 Dec; "
+                "Grenade attack wounds Lebanese soldiers - 3 Dec; Papua "
+                "unrest toll 62 - 4 Dec; Kim returns home from China - "
+                "4 Dec; UN Horn famine appeal $2.8bn - 2 Dec; Democrats "
+                "260 House seats - 3 Dec; US lost 6,000 jobs in Nov - "
+                "4 Dec; NBA wins, Thompson passes Allen - 3 Dec; "
+                "Hezbollah 'Friday of Rage' - 4 Dec; Germany summons "
+                "Russian ambassador - 4 Dec; Narang elected IOA president "
+                "- 3 Dec (declaration 5 Dec); MEP Rima Hassan guilty - "
+                "4 Dec; Huang to testify 10 Dec - announced 4 Dec.")
+    for i, ln in enumerate(wrap_text(left_out, 165)):
+        cv.draw_text(16, y + 28 + i * 8, ln, 1, PAL["soft"])
 
 
-def build():
-    p = Page()
-    p.fill(0, 0, W, 4, INK)
-    p.text_c(W // 2, 10, "THE WORLD IN ONE DAY", 5, INK)
-    p.text_c(W // 2, 52, "SATURDAY 5 DECEMBER 2026", 2, INK)
-    p.fill(16, 70, 992, 24, GOLD_BG)
-    p.frame(16, 70, 992, 24, GOLD, 1)
-    p.text_c(W // 2, 77, "36 DATE-CHECKED STORIES | 10 DRAWN | RANKED BY "
-                          "CONSEQUENCE | DAY 339 OF 2026", 1, INK)
-    p.text_r(1000, 77, "No. 339", 1, INK)
-    draw_lead(p)
-    draw_second(p, SECOND[0], 616, 100, 392, 96)
-    draw_second(p, SECOND[1], 616, 204, 392, 96)
-    draw_map(p)
-    draw_pin_key(p, 664, 306, 344)
+# -------------------------------------------------------------- compose
+
+
+def compose():
+    cv = Canvas()
+    cv.rect(0, 0, W, 4, PAL["ink"])
+    cv.draw_text_c(W // 2, 10, "THE WORLD IN ONE DAY", 5, PAL["ink"])
+    cv.draw_text_c(W // 2, 52, "SATURDAY 5 DECEMBER 2026", 2, PAL["ink"])
+    cv.rect(16, 70, 992, 24, PAL["goldbg"])
+    cv.border(16, 70, 992, 24, PAL["gold"], 1)
+    cv.draw_text_c(W // 2, 77, "36 DATE-CHECKED STORIES | 10 DRAWN | "
+                               "RANKED BY CONSEQUENCE | DAY 339 OF 2026",
+                   1, PAL["ink"])
+    cv.draw_text_r(1000, 77, "No. 339", 1, PAL["ink"])
+    render_lead(cv)
+    render_second(cv, SECOND[0], 616, 100, 392, 96)
+    render_second(cv, SECOND[1], 616, 204, 392, 96)
+    render_map(cv)
+    render_pin_key(cv, 664, 306, 344)
     for r in range(2):
         for c in range(4):
             st = MID[r * 4 + c]
-            draw_mid(p, st, 16 + c * 250, 430 + r * 104, 242, 100)
-    draw_utc(p)
-    draw_also(p)
-    draw_numbers(p)
-    draw_regions(p)
-    draw_footer(p)
-    p.fill(0, 1020, W, 4, INK)
-    return p
+            render_mid(cv, st, 16 + c * 250, 430 + r * 104, 242, 100)
+    render_utc(cv)
+    render_also(cv)
+    render_numbers(cv)
+    render_regions(cv)
+    render_footer(cv)
+    cv.rect(0, 1020, W, 4, PAL["ink"])
+    return cv
 
 
 def main():
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(out_dir, exist_ok=True)
-    page = build()
-    save_png(page, os.path.join(out_dir, "entry.png"))
+    write_png(compose(), os.path.join(out_dir, "entry.png"))
 
 
 if __name__ == "__main__":
